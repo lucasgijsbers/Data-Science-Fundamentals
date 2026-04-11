@@ -58,3 +58,27 @@ Correct and clean your data, preform distribution checks (some kind of visualisa
 *What are some resources and tools available to help you learn and practice machine learning?*
 
 For the fundamentals: DeepLearning.AI (Coursera) Machine Learning Specialization <br> For coders: Fast.ai - Practical Deep Learning <br> For Advanced Theory: MIT OpenCourseWare (6.036) <br> For 2026 Trends: Google AI Essentials <br> Some platforms for practice: Kaggle, Hugging Face or Dataquest / DataCamp <br> Some developement tools: VS Code + GitHub Copilot, Google Colab or PyTorch
+
+---
+
+**Questions to the tutorial**
+
+*What is in the training set, how big is it?*
+
+We've got a ChEMBL data set of experimentally measured drug like molecules. The file contains 6 columns (smiles, standard value, standard units, target_chembl_id and molecule_chembl_id + unnamed index column) and exactly 179,872 rows (molecule measurements).
+
+*What modifications do you need to do to the data set to perform the tutorial.*
+
+To succesfully perform the tutorial, some structural modifications are necessary. The unnamed index column must be dropped as it is not of use for our tutorial. Most importantly, because the original kinase.csv data set contains multiple kinase targets we must pick one in order to be able to run this code (pick the most common target) and we have to convert the  activity to the target format used by the model (pIC50). Finally, we have to add SMILES validation before fingerprinting.
+
+*What is a test set? Any other types of set?*
+
+Test set: A portion of the data kept completely separate from training, used only at the end to evaluate how well the model generalizes to unseen data. <br> Other common sets:
+
+- Training set → used to fit the model (learn patterns)
+- Validation set → used to tune hyperparameters and monitor overfitting
+- Test set → used once for final evaluation
+
+*Before starting describe with 1-2 sentences, in your own words, what is done in each of the cells?*
+
+"1) Imports all the notebooks necessary. 2) Defines the notebooks directory and a subfolder so that later cells can read files relative to the notebook location. 3) Loads the csv data file and resets the index. 4) Prints the dataframe shape and `df.info()` so you can see row count, column names, dtypes, and missingness. 5) Runs `df.head()` to show example rows which is just a safety check to make sure that the data loaded correctly and contains the columns expected by later cells. 6) This keeps only the necessary columns used for further evaluation. 7) Defines a helper function that turns a `SMILES` string into a fingerprint vector using `RDKit`. 8) Applies `smiles_to_fp` to every `canonical_smiles` entry and stores the result in a new `fingerprints_df` column, then prints the resulting shape and previews the first rows. 9) Uses `train_test_split` to split fingerprints and pIC50 into training and test sets with a 70/30 split and `random_state=42`. 10) Defines the neural network architecture. 11) Sets the training hyperparameters. 12) Trains the models for different batch sizes. 13) Plots the training/validation losses. 14) Evaluates the trained model on the test set. 15) Generates predictions on the test set. 16) Creates scatter plot of predicted vs true test pIC50. 17) Loads external unlabeled compounds. 18) Fingerprints the external set. 19) Predicts pIC50 for the external compounds. 20) Ranks and show the top 3 predicted actives.
