@@ -332,3 +332,193 @@ plt.show()
 
 Giving us these three plots:
 
+<img width="1200" height="600" alt="Image" src="https://github.com/user-attachments/assets/3f2f6889-2b69-45d1-bbf5-983e5041b1eb" />
+
+*Now the final training with the checkpoint and evaluating the test set.*
+
+```python
+# =========================
+# Final training with checkpoint
+# =========================
+checkpoint = ModelCheckpoint(
+    str(BEST_WEIGHTS_FILE),
+    monitor="loss",
+    verbose=0,
+    save_best_only=True,
+    mode="min",
+    save_weights_only=True,
+)
+callbacks_list = [checkpoint]
+
+model = neural_network_model(layer1_size, layer2_size, input_dim)
+
+model.fit(
+    x_train,
+    y_train,
+    epochs=nb_epoch,
+    batch_size=16,
+    callbacks=callbacks_list,
+    verbose=0,
+)
+
+# Load best saved weights before evaluation
+model.load_weights(BEST_WEIGHTS_FILE)
+
+
+# =========================
+# Evaluate on test set
+# =========================
+print("Evaluate the model on the test data")
+scores = model.evaluate(x_test, y_test, verbose=0)
+print(f" loss: {scores[0]:.2f}")
+print(f" mse (same as loss): {scores[1]:.2f}")
+print(f" mae: {scores[2]:.2f}")
+```
+Output
+```text
+Evaluate the model on the test data
+ loss: 0.86
+ mse (same as loss): 0.86
+ mae: 0.71
+```
+
+*Predicting the first five pIC50 values:*
+
+```python
+# =========================
+# Predict on test set
+# =========================
+y_pred = model.predict(x_test, verbose=0)
+
+print("First 5 predicted pIC50 values:")
+for value in y_pred[:5]:
+    print(f"{value[0]:.2f}")
+```
+Output:
+```text
+First 5 predicted pIC50 values:
+7.50
+6.46
+7.83
+7.77
+8.50
+```
+
+*By creating a scatter plot, we get an estimate of how good our ML predictions.*
+
+```python
+# =========================
+# Scatter plot
+# =========================
+limits = (0, 15)
+fig, ax = plt.subplots()
+ax.scatter(y_pred.flatten(), y_test.flatten(), marker=".")
+lin = np.linspace(*limits, 100)
+ax.plot(lin, lin)
+ax.set_aspect("equal", adjustable="box")
+ax.set_xlabel("Predicted values")
+ax.set_ylabel("True values")
+ax.set_title("Scatter plot: pIC50 values")
+ax.set_xlim(limits)
+ax.set_ylim(limits)
+plt.show()
+```
+Output
+<img width="640" height="480" alt="Image" src="https://github.com/user-attachments/assets/8a87ff6e-cd2d-4593-8dc8-1af0f8c4ef30" />
+
+*Now using our trained neural network to predict external/unlabeled data.*
+
+```python
+# =========================
+# Load external / unlabeled dataset
+# =========================
+external_data = pd.read_csv(EXTERNAL_FILE, index_col=0).reset_index(drop=True)
+print("External data shape before fingerprinting:", external_data.shape)
+print(external_data.head())
+
+smiles_col = find_smiles_column(external_data)
+
+# Convert external SMILES to fingerprints
+external_data["fingerprints_df"] = external_data[smiles_col].apply(smiles_to_fp)
+external_data = external_data[external_data["fingerprints_df"].notna()].copy()
+
+print("External data shape after fingerprinting:", external_data.shape)
+print(external_data.head(3))
+
+if external_data.empty:
+    raise ValueError("No valid molecules remained in external_data after fingerprinting.")
+
+X_external = np.array(list(external_data["fingerprints_df"]), dtype=float)
+
+
+# =========================
+# Predict on external dataset
+# =========================
+predictions = model.predict(X_external, verbose=0)
+
+predicted_pIC50 = pd.DataFrame(predictions, columns=["predicted_pIC50"])
+predicted_pIC50_df = external_data.join(predicted_pIC50)
+
+print(predicted_pIC50_df.head(3))
+
+# Save predictions
+predicted_pIC50_df.to_csv(PREDICTIONS_FILE)
+```
+Output
+```text
+External data shape before fingerprinting: (3, 1)
+                                              SMILES
+0  *Oc1ccc(C=NN=Cc2ccc(Oc3ccc(C(c4ccc(*)cc4)(C(F)...
+1  *Oc1ccc(C(C)(C)c2ccc(Oc3ccc(C(=O)c4cccc(C(=O)c...
+2  *c1cccc(OCCCCCCCCOc2cccc(N3C(=O)c4ccc(-c5cccc6...
+External data shape after fingerprinting: (3, 2)
+                                              SMILES                                    fingerprints_df
+0  *Oc1ccc(C=NN=Cc2ccc(Oc3ccc(C(c4ccc(*)cc4)(C(F)...  [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, ...
+1  *Oc1ccc(C(C)(C)c2ccc(Oc3ccc(C(=O)c4cccc(C(=O)c...  [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, ...
+2  *c1cccc(OCCCCCCCCOc2cccc(N3C(=O)c4ccc(-c5cccc6...  [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, ...
+                                              SMILES  ... predicted_pIC50
+0  *Oc1ccc(C=NN=Cc2ccc(Oc3ccc(C(c4ccc(*)cc4)(C(F)...  ...        4.796732
+1  *Oc1ccc(C(C)(C)c2ccc(Oc3ccc(C(=O)c4cccc(C(=O)c...  ...        2.038124
+2  *c1cccc(OCCCCCCCCOc2cccc(N3C(=O)c4ccc(-c5cccc6...  ...        5.559792
+```
+
+*Finally, we can predict our top 3 chemical compounds.*
+
+```python
+# =========================
+# Top 3 predicted compounds
+# =========================
+top3_drug = predicted_pIC50_df.nlargest(3, "predicted_pIC50")
+print("Top 3 predicted compounds:")
+print(top3_drug)
+
+highest_pIC50 = top3_drug[smiles_col]
+mols = [Chem.MolFromSmiles(smile) for smile in highest_pIC50]
+pIC50_vals = top3_drug["predicted_pIC50"].tolist()
+legends = [f"pIC50 value: {value:.2f}" for value in pIC50_vals]
+
+img = Draw.MolsToGridImage(
+    mols,
+    molsPerRow=3,
+    subImgSize=(450, 300),
+    legends=legends,
+)
+
+# In a notebook this displays automatically; in script mode this may not.
+# Save an image copy so the result is not lost.
+img.save(DATA / "top3_predicted_molecules.png")
+print("Saved molecule grid image to:", DATA / "top3_predicted_molecules.png")
+```
+Output:
+```text
+[3 rows x 3 columns]
+Top 3 predicted compounds:
+                                              SMILES  ... predicted_pIC50
+2  *c1cccc(OCCCCCCCCOc2cccc(N3C(=O)c4ccc(-c5cccc6...  ...        5.559792
+0  *Oc1ccc(C=NN=Cc2ccc(Oc3ccc(C(c4ccc(*)cc4)(C(F)...  ...        4.796732
+1  *Oc1ccc(C(C)(C)c2ccc(Oc3ccc(C(=O)c4cccc(C(=O)c...  ...        2.038124
+
+[3 rows x 3 columns]
+Saved molecule grid image to: C:\Users\lucas\OneDrive\Dokumente\Studium\Data Science Fundamentals\data\top3_predicted_molecules.png
+```
+<img width="1350" height="300" alt="Image" src="https://github.com/user-attachments/assets/f23a2201-c383-4317-8e89-4722d90cef32" />
