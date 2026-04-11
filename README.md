@@ -82,3 +82,253 @@ Test set: A portion of the data kept completely separate from training, used onl
 *Before starting describe with 1-2 sentences, in your own words, what is done in each of the cells?*
 
 "1) Imports all the notebooks necessary. 2) Defines the notebooks directory and a subfolder so that later cells can read files relative to the notebook location. 3) Loads the csv data file and resets the index. 4) Prints the dataframe shape and `df.info()` so you can see row count, column names, dtypes, and missingness. 5) Runs `df.head()` to show example rows which is just a safety check to make sure that the data loaded correctly and contains the columns expected by later cells. 6) This keeps only the necessary columns used for further evaluation. 7) Defines a helper function that turns a `SMILES` string into a fingerprint vector using `RDKit`. 8) Applies `smiles_to_fp` to every `canonical_smiles` entry and stores the result in a new `fingerprints_df` column, then prints the resulting shape and previews the first rows. 9) Uses `train_test_split` to split fingerprints and pIC50 into training and test sets with a 70/30 split and `random_state=42`. 10) Defines the neural network architecture. 11) Sets the training hyperparameters. 12) Trains the models for different batch sizes. 13) Plots the training/validation losses. 14) Evaluates the trained model on the test set. 15) Generates predictions on the test set. 16) Creates scatter plot of predicted vs true test pIC50. 17) Loads external unlabeled compounds. 18) Fingerprints the external set. 19) Predicts pIC50 for the external compounds. 20) Ranks and show the top 3 predicted actives.
+
+---
+
+**Performing the tutorial T022**
+
+Running the kinase.csv file into the ML of T022 on my local devise went as followed:
+
+*First, all the necessary libraries were imported an pathways defined.*
+
+```python
+from pathlib import Path
+from warnings import filterwarnings
+
+filterwarnings("ignore")
+
+# Neural network specific libraries
+from tensorflow.keras.models import Sequential
+from tensorflow.keras.layers import Dense
+from tensorflow.keras.callbacks import ModelCheckpoint
+
+import pandas as pd
+import numpy as np
+from rdkit import Chem
+from rdkit.Chem import MACCSkeys, Draw, rdFingerprintGenerator
+from sklearn.model_selection import train_test_split
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+
+# =========================
+# Paths
+# =========================
+HERE = Path(__file__).parent.resolve()
+DATA = HERE / "data"
+
+TRAIN_FILE = DATA / "kinase.csv"
+EXTERNAL_FILE = DATA / "test.csv"
+BEST_WEIGHTS_FILE = DATA / "best_weights.weights.h5"
+PREDICTIONS_FILE = DATA / "predicted_pIC50_df.csv"
+```
+
+*Next we defined all the functions which were later used to train our model.*
+
+```python
+# =========================
+# Helper functions
+# =========================
+def smiles_to_fp(smiles, method="maccs", n_bits=2048):
+    """
+    Convert a SMILES string to a fingerprint array.
+
+    Parameters
+    ----------
+    smiles : str
+        Molecule as SMILES.
+    method : str
+        Fingerprint type: 'maccs', 'morgan2', or 'morgan3'.
+    n_bits : int
+        Fingerprint size for Morgan fingerprints.
+
+    Returns
+    -------
+    np.ndarray or None
+        Fingerprint array, or None if SMILES is invalid.
+    """
+    mol = Chem.MolFromSmiles(smiles)
+    if mol is None:
+        return None
+
+    if method == "maccs":
+        return np.array(MACCSkeys.GenMACCSKeys(mol), dtype=float)
+
+    if method == "morgan2":
+        fpg = rdFingerprintGenerator.GetMorganGenerator(radius=2, fpSize=n_bits)
+        return np.array(fpg.GetCountFingerprint(mol), dtype=float)
+
+    if method == "morgan3":
+        fpg = rdFingerprintGenerator.GetMorganGenerator(radius=3, fpSize=n_bits)
+        return np.array(fpg.GetCountFingerprint(mol), dtype=float)
+
+    print(f"Warning: Wrong method specified: {method}. Defaulting to MACCS.")
+    return np.array(MACCSkeys.GenMACCSKeys(mol), dtype=float)
+
+
+def neural_network_model(hidden1, hidden2, input_dim):
+    """
+    Build the T022-style regression neural network.
+    """
+    model = Sequential()
+    model.add(Dense(hidden1, activation="relu", name="layer1", input_shape=(input_dim,)))
+    model.add(Dense(hidden2, activation="relu", name="layer2"))
+    model.add(Dense(1, activation="linear", name="layer3"))
+    model.compile(loss="mean_squared_error", optimizer="adam", metrics=["mse", "mae"])
+    return model
+
+
+def find_smiles_column(df):
+    """
+    Find the SMILES column in an external dataset.
+    """
+    candidates = ["canonical_smiles", "smiles", "SMILES"]
+    for col in candidates:
+        if col in df.columns:
+            return col
+    raise KeyError(
+        f"No SMILES column found. Expected one of: {candidates}. "
+        f"Available columns: {list(df.columns)}"
+    )
+```
+
+*Now, we can load our csv file. Simultaneously, we have to modify our data so we can use it for our model.* 
+
+```python
+# =========================
+# Load and clean training data
+# =========================
+df = pd.read_csv(TRAIN_FILE, index_col=0).reset_index(drop=True)
+
+# Keep only valid nM activity values
+df = df[df["standard_units"] == "nM"].copy()
+df = df[df["standard_value"].notna()].copy()
+df = df[df["standard_value"] > 0].copy()
+
+# Keep only one target (most common target)
+target_id = df["target_chembl_id"].value_counts().idxmax()
+df = df[df["target_chembl_id"] == target_id].copy()
+print("Using target:", target_id)
+
+# Convert activity to pIC50
+df["pIC50"] = -np.log10(df["standard_value"] * 1e-9)
+
+# Keep needed columns
+chembl_df = df[["smiles", "pIC50"]].copy()
+
+print("Shape of cleaned dataframe:", chembl_df.shape)
+print(chembl_df.head())
+```
+Output
+```text
+Using target: CHEMBL2971
+Shape of cleaned dataframe: (5429, 2)
+                                                smiles     pIC50
+614  CN[C@@H]1C[C@H]2O[C@@](C)([C@@H]1OC)n1c3ccccc3...  8.327902
+615  CN[C@@H]1C[C@H]2O[C@@](C)([C@@H]1OC)n1c3ccccc3...  8.698970
+616  CN[C@@H]1C[C@H]2O[C@@](C)([C@@H]1OC)n1c3ccccc3...  8.638272
+617  CN[C@@H]1C[C@H]2O[C@@](C)([C@@H]1OC)n1c3ccccc3...  8.698970
+618  CN[C@@H]1C[C@H]2O[C@@](C)([C@@H]1OC)n1c3ccccc3...  9.508638
+```
+
+*Next step: Convert the training SMILES to fingerprints*
+
+```python
+# Convert training SMILES to fingerprints
+chembl_df["fingerprints_df"] = chembl_df["smiles"].apply(smiles_to_fp)
+chembl_df = chembl_df[chembl_df["fingerprints_df"].notna()].copy()
+
+print("Shape after fingerprinting:", chembl_df.shape)
+print(chembl_df.head(3))
+
+if chembl_df.empty:
+    raise ValueError("No valid molecules remained after fingerprint generation.")
+```
+Output
+```text
+Shape after fingerprinting: (5429, 3)
+                                                smiles  ...                                    fingerprints_df
+614  CN[C@@H]1C[C@H]2O[C@@](C)([C@@H]1OC)n1c3ccccc3...  ...  [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, ...
+615  CN[C@@H]1C[C@H]2O[C@@](C)([C@@H]1OC)n1c3ccccc3...  ...  [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, ...
+616  CN[C@@H]1C[C@H]2O[C@@](C)([C@@H]1OC)n1c3ccccc3...  ...  [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, ...
+```
+
+*To built an train our X and Y split, we used the following prompt:*
+
+```python
+# Build X and y
+X = np.array(list(chembl_df["fingerprints_df"]), dtype=float)
+y = chembl_df[["pIC50"]].values.astype(float)
+
+print("X shape:", X.shape)
+print("y shape:", y.shape)
+
+input_dim = X.shape[1]
+
+
+# =========================
+# Train/test split
+# =========================
+x_train, x_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.3, random_state=42
+)
+
+print("Shape of training data:", x_train.shape)
+print("Shape of test data:", x_test.shape)
+```
+Output
+```text
+[3 rows x 3 columns]
+X shape: (5429, 167)
+y shape: (5429, 1)
+Shape of training data: (3800, 167)
+Shape of test data: (1629, 167)
+```
+
+*Now, we can start shaping our neural network and test it by comparing different batch sizes.*
+
+```python
+# =========================
+# Neural network parameters
+# =========================
+batch_sizes = [16, 32, 64]
+nb_epoch = 50
+layer1_size = 64
+layer2_size = 32
+
+
+# =========================
+# Compare batch sizes
+# =========================
+fig = plt.figure(figsize=(12, 6))
+sns.set(color_codes=True)
+
+for index, batch in enumerate(batch_sizes):
+    fig.add_subplot(1, len(batch_sizes), index + 1)
+    model = neural_network_model(layer1_size, layer2_size, input_dim)
+
+    history = model.fit(
+        x_train,
+        y_train,
+        batch_size=batch,
+        validation_data=(x_test, y_test),
+        verbose=0,
+        epochs=nb_epoch,
+    )
+
+    plt.plot(history.history["loss"], label="train")
+    plt.plot(history.history["val_loss"], label="test")
+    plt.legend(["train", "test"], loc="upper right")
+    plt.ylabel("loss")
+    plt.xlabel("epoch")
+    plt.title(
+        f"test loss = {history.history['val_loss'][nb_epoch - 1]:.2f}, "
+        f"batch size = {batch}"
+    )
+
+plt.tight_layout()
+plt.show()
+```
+
+Giving us these three plots:
+
