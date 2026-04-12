@@ -562,6 +562,8 @@ UBELIX provides:
 
 **Running the code on UBELIX**
 
+The trainig step was executed on the UBELIX cluster using a Random Forest model. The model was trained on the prepared kinase.csv dataset after fingerprint generation and train/test splitting. This demonstrates that the training process can be successfully performed on the HPC infrastructure.
+
 In order to make this work, we had to slightly modifiy our code since models like TensorFlow are not included on the UBELIX cluster. <br> We adapted the T022 workflow to a different kinase target (CHEMBL2971) using ChEMBL data. Instead of the original neural network, we implemented a Random Forest model. Therefore, the Neural Network and library could be deleated and modifications on its training block (training, test and predictions) had to be done.
 ```python
 from pathlib import Path
